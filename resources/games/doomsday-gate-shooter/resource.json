@@ -1,0 +1,27 @@
+{
+  "id": "doomsday-gate-shooter",
+  "title": "向末日开炮 · 数字倍率桥",
+  "subtitle": "3D 竖屏倍率门街机射击 · 5 关卡挑战",
+  "description": "1:1 复刻经典数字门桥战玩法：左侧射击黄金集装箱依次解锁武器（寒冰射线枪 → 寒冰重炮 → 炎龙火球炮 → 炽焰增压炮 → 末日火箭筒 → 高爆核弹头）与右侧倍率门（X2 → X9 → X999），跟随移动 X20 倍率门左右游走，叠乘轰出冰川海啸、火龙陨石与核爆蘑菇云，击破钢铁屠夫护盾并清扫上千名红衣尸潮。",
+  "version": "v1.0.0",
+  "tags": ["Three.js", "3D射击", "数字倍率门", "街机", "竖屏/PC"],
+  "runtime": "HTML5 / WebGL (Three.js 单文件版)",
+  "embeddable": true,
+  "aspect": "9:16",
+  "controls": [
+    "鼠标滑移 / 拖拽：左右走位",
+    "手机触屏滑动：跟随手指移动",
+    "键盘 A/D 或 ←/→：精确微调",
+    "P / ESC：暂停游戏"
+  ],
+  "highlights": [
+    "第 1 关集装箱数值（10/21/32/43/54/50/124）与 Boss 破盾升 X9 1:1 复刻",
+    "InstancedMesh 同屏渲染千人红衣尸潮",
+    "零外部贴图依赖，Web Audio 合成武器与核爆音效",
+    "内置 5 大关卡与无伤通关判定"
+  ],
+  "updatedAt": "2026-11-26",
+  "featured": true,
+  "entry": "index.html",
+  "cover": "cover.svg"
+}

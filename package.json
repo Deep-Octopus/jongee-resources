@@ -1,0 +1,16 @@
+{
+  "name": "jongee-resources",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "manifest": "node scripts/build-manifest.mjs",
+    "dev": "node scripts/build-manifest.mjs && vite",
+    "build": "tsc --noEmit && node scripts/build-manifest.mjs && vite build && node scripts/build-manifest.mjs --copy-resources",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}
