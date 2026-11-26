@@ -16,10 +16,20 @@ interface AppState {
   paletteOpen: boolean;
   paletteQuery: string;
   paletteIndex: number;
+  guideOpen: boolean;
   stageWide: boolean;
 }
 
+const BAY_META: Record<CategoryId, { formats: string }> = {
+  games: { formats: 'WebGL · Canvas · H5' },
+  tools: { formats: 'HTML · WASM · Scripts' },
+  docs: { formats: 'Markdown · PDF · 指南' },
+  assets: { formats: 'SVG · Shaders · UI' },
+  files: { formats: 'ZIP · 打包分发归档' },
+};
+
 function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
@@ -46,7 +56,7 @@ function getCategoryIcon(id: string): string {
 
 export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void {
   const savedTheme =
-    localStorage.getItem('vault_theme') === 'dark' ? 'dark' : 'light';
+    localStorage.getItem('vault_theme_v2') === 'light' ? 'light' : 'dark';
   const savedView =
     localStorage.getItem('vault_view') === 'ledger' ? 'ledger' : 'grid';
 
@@ -64,6 +74,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     paletteOpen: false,
     paletteQuery: '',
     paletteIndex: 0,
+    guideOpen: false,
     stageWide: false,
   };
 
@@ -85,10 +96,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     }
     if (raw.startsWith('cat/')) {
       const cat = raw.slice(4) as 'all' | CategoryId;
-      if (
-        cat === 'all' ||
-        manifest.categories.some((c) => c.id === cat)
-      ) {
+      if (cat === 'all' || manifest.categories.some((c) => c.id === cat)) {
         state.category = cat;
         state.activeItem = null;
         return;
@@ -123,17 +131,21 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     if (toastTimer) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toast.classList.remove('visible');
-    }, 2200);
+    }, 2400);
   }
 
-  async function copyDirectUrl(urlPath: string): Promise<void> {
-    const full = `${window.location.origin}${urlPath}`;
+  async function copyText(text: string, label: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(full);
-      showToast(`已复制直链：${full}`);
+      await navigator.clipboard.writeText(text);
+      showToast(`已复制${label}`);
     } catch {
-      showToast(`直链地址：${full}`);
+      showToast(`${label}：${text}`);
     }
+  }
+
+  function copyDirectUrl(urlPath: string): Promise<void> {
+    const full = `${window.location.origin}${urlPath}`;
+    return copyText(full, `直链：${full}`);
   }
 
   function getFilteredItems(): ResourceItem[] {
@@ -197,7 +209,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     if (!listEl) return;
     const matches = getPaletteMatches();
     if (matches.length === 0) {
-      listEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--ink-muted);font-size:13px;">未检索到匹配的资源条目</div>`;
+      listEl.innerHTML = `<div style="padding:26px;text-align:center;color:var(--ink-muted);font-size:13px;">未检索到匹配的资源条目</div>`;
       return;
     }
     if (state.paletteIndex >= matches.length) state.paletteIndex = 0;
@@ -220,7 +232,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         const idx = Number(btn.dataset.cmdIdx || '0');
         const chosen = matches[idx];
         if (chosen) {
-          state.paletteOpen = false;
+          closePalette();
           navigateItem(chosen);
         }
       });
@@ -246,12 +258,134 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     document.getElementById('cmdBackdrop')?.classList.add('hidden');
   }
 
+  function openGuide(): void {
+    state.guideOpen = true;
+    document.getElementById('guideBackdrop')?.classList.remove('hidden');
+  }
+
+  function closeGuide(): void {
+    state.guideOpen = false;
+    document.getElementById('guideBackdrop')?.classList.add('hidden');
+  }
+
+  function renderSpotlight(item: ResourceItem): string {
+    const cat = manifest.categories.find((c) => c.id === item.category);
+    return `
+      <section class="spotlight-card">
+        <div class="spotlight-media" data-open-item="${item.category}/${item.slug}">
+          ${
+            item.coverUrl
+              ? `<img src="${escapeHtml(item.coverUrl)}" alt="${escapeHtml(item.title)}" />`
+              : ''
+          }
+          <div class="spotlight-media-overlay">
+            <div class="spotlight-top-pills">
+              <span class="pill-dark pill-featured">✦ 精选主打 · ${escapeHtml(cat?.shortName ?? item.category)}</span>
+              <span class="pill-dark mono">${escapeHtml(item.runtime.split(' ')[0])} · ${formatBytes(item.sizeBytes)}</span>
+            </div>
+            <div class="spotlight-play-fab">
+              <span class="icon">${ICONS.play}</span>
+              点击进入内嵌试玩台
+            </div>
+          </div>
+        </div>
+
+        <div class="spotlight-body">
+          <div>
+            <div class="spotlight-uri-row">
+              <span class="uri-pill mono">vault://${escapeHtml(item.category)}/${escapeHtml(item.slug)}</span>
+              <span class="live-pill">可在线运行</span>
+            </div>
+            <h2 class="spotlight-title">${escapeHtml(item.title)}</h2>
+            <p class="spotlight-desc">${escapeHtml(item.description)}</p>
+            ${
+              item.highlights.length > 0
+                ? `<div class="spotlight-highlights">
+                    ${item.highlights
+                      .slice(0, 4)
+                      .map(
+                        (hl) => `
+                      <div class="hl-item">
+                        <span class="icon">${ICONS.check}</span>
+                        <span>${escapeHtml(hl)}</span>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="spotlight-actions">
+              <button class="btn-primary btn-accent btn-lg" data-open-item="${item.category}/${item.slug}">
+                <span class="icon">${ICONS.play}</span>
+                立即进入试玩
+              </button>
+              <a class="btn-ghost btn-lg" href="${escapeHtml(item.urlPath)}" target="_blank" rel="noopener">
+                <span class="icon">${ICONS.external}</span>
+                独立全屏
+              </a>
+              <button class="btn-ghost btn-lg" data-copy-url="${escapeHtml(item.urlPath)}">
+                <span class="icon">${ICONS.copy}</span>
+                复制直链
+              </button>
+            </div>
+
+            <div class="spotlight-meta-bar mono">
+              <span>${escapeHtml(item.version)} · SHA256 ${escapeHtml(item.checksum)}</span>
+              <span>更新于 ${escapeHtml(item.updatedAt)} · ${item.fileCount} 文件</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderStorageBays(): string {
+    return `
+      <section style="margin-bottom:28px;">
+        <div class="section-bar">
+          <div class="section-heading">
+            <h2>仓库分区货架</h2>
+            <span class="section-tag mono">STORAGE BAYS · ${manifest.categories.length} PARTITIONS</span>
+          </div>
+        </div>
+        <div class="bays-grid">
+          ${manifest.categories
+            .map((cat) => {
+              const meta = BAY_META[cat.id];
+              const populated = cat.count > 0;
+              return `
+              <button class="bay-card" data-bay="${cat.id}" data-nav-cat="${cat.id}">
+                <div class="bay-top">
+                  <span class="bay-icon"><span class="icon">${getCategoryIcon(cat.id)}</span></span>
+                  <span class="bay-count mono ${populated ? 'populated' : ''}">
+                    ${populated ? `${cat.count} 项在线` : '货架就绪'}
+                  </span>
+                </div>
+                <div>
+                  <div class="bay-name">${escapeHtml(cat.name)}</div>
+                  <div class="bay-path mono">${escapeHtml(cat.mountPath)}</div>
+                </div>
+                <div class="bay-foot mono">
+                  <span>${populated ? formatBytes(cat.sizeBytes) : meta.formats}</span>
+                  <span class="icon">${ICONS.arrowRight}</span>
+                </div>
+              </button>`;
+            })
+            .join('')}
+        </div>
+      </section>
+    `;
+  }
+
   function renderEmptyBlueprint(catId: CategoryId): string {
     const cat = manifest.categories.find((c) => c.id === catId)!;
     const sampleJson = `{
-  "id": "sample-${catId}-item",
-  "title": "${cat.shortName}示例条目",
-  "subtitle": "一句话说明用途",
+  "id": "my-${catId}-item",
+  "title": "${cat.shortName}新资源标题",
+  "subtitle": "简短说明用途与亮点",
   "version": "v1.0.0",
   "tags": ["${cat.shortName}"],
   "entry": "index.html",
@@ -260,11 +394,12 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     return `
       <div class="empty-blueprint">
         <span class="empty-badge mono">MOUNT: resources${escapeHtml(cat.mountPath)}/</span>
-        <h3>「${escapeHtml(cat.name)}」货架已就绪，当前暂无上架资源</h3>
-        <p>${escapeHtml(cat.description)} 只需在仓库对应目录放入文件并添加 <code class="mono">resource.json</code>，推送后服务器执行同步脚本即可自动索引上架。</p>
+        <h3>「${escapeHtml(cat.name)}」分区货架已就绪</h3>
+        <p>${escapeHtml(cat.description)} 后续只需在 GitHub 仓库的 <code class="mono">resources${escapeHtml(cat.mountPath)}/&lt;slug&gt;/</code> 目录放入静态文件与 <code class="mono">resource.json</code>，推送后在服务器运行同步脚本即可自动上架索引。</p>
         <pre class="code-block mono">${escapeHtml(sampleJson)}</pre>
-        <div>
-          <button class="btn-primary" id="btnViewAllFromEmpty">返回查看全部已上架资源 (${manifest.totalItems})</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-primary btn-accent" id="btnViewAllFromEmpty">返回仓库总览 (${manifest.totalItems})</button>
+          <button class="btn-ghost" id="btnOpenGuideFromEmpty">查看完整上架指南</button>
         </div>
       </div>
     `;
@@ -295,14 +430,20 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         <div class="inspector-grid">
           <section class="stage-panel">
             <div class="stage-toolbar">
-              <div class="stage-url-bar mono">${escapeHtml(fullUrl)}</div>
+              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;">
+                <div class="stage-dots"><span></span><span></span><span></span></div>
+                <div class="stage-url-bar mono">
+                  <span class="icon">${ICONS.lock}</span>
+                  <span>${escapeHtml(fullUrl)}</span>
+                </div>
+              </div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <button class="btn-ghost" id="btnReloadStage" title="重新加载">
                   <span class="icon">${ICONS.refresh}</span>
                   重载
                 </button>
                 <button class="btn-ghost" id="btnAspectToggle">
-                  ${state.stageWide ? '切换 9:16 竖屏框' : '切换宽屏适配'}
+                  ${state.stageWide ? '9:16 竖屏框' : '宽屏适配'}
                 </button>
                 <button class="btn-ghost" id="btnFullscreenStage" title="全屏运行">
                   <span class="icon">${ICONS.maximize}</span>
@@ -327,7 +468,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
 
           <aside class="spec-drawer">
             <div>
-              <div class="mono" style="font-size:11.5px;color:var(--accent);font-weight:700;">
+              <div class="mono" style="font-size:11.5px;color:var(--accent-bright);font-weight:700;">
                 ${escapeHtml(cat?.name ?? item.category)} · ${escapeHtml(item.urlPath)}
               </div>
               <h2 class="spec-title">${escapeHtml(item.title)}</h2>
@@ -336,15 +477,15 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
 
             <div class="direct-link-box">
               <span class="mono">${escapeHtml(fullUrl)}</span>
-              <button class="btn-ghost" id="btnQuickCopyUrl" style="height:24px;padding:0 7px;font-size:11px;">复制</button>
+              <button class="btn-ghost" id="btnQuickCopyUrl" style="height:26px;padding:0 9px;font-size:11.5px;">复制</button>
             </div>
 
             <div class="spec-kv">
               <div class="kv-cell"><div class="kv-label">版本</div><div class="kv-val mono">${escapeHtml(item.version)}</div></div>
-              <div class="kv-cell"><div class="kv-label">体积</div><div class="kv-val mono">${formatBytes(item.sizeBytes)}</div></div>
+              <div class="kv-cell"><div class="kv-label">占用体积</div><div class="kv-val mono">${formatBytes(item.sizeBytes)}</div></div>
               <div class="kv-cell"><div class="kv-label">校验 (SHA-256)</div><div class="kv-val mono">${escapeHtml(item.checksum)}</div></div>
               <div class="kv-cell"><div class="kv-label">更新时间</div><div class="kv-val mono">${escapeHtml(item.updatedAt)}</div></div>
-              <div class="kv-cell" style="grid-column:span 2;"><div class="kv-label">运行环境</div><div class="kv-val">${escapeHtml(item.runtime)} · ${item.fileCount} 个文件</div></div>
+              <div class="kv-cell" style="grid-column:span 2;"><div class="kv-label">运行环境</div><div class="kv-val">${escapeHtml(item.runtime)} · ${item.fileCount} 文件</div></div>
             </div>
 
             <div class="spec-section">
@@ -374,12 +515,10 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
                 : ''
             }
 
-            <div style="display:flex;gap:8px;">
-              <a class="btn-primary" style="flex:1;justify-content:center;height:36px;" href="${escapeHtml(item.downloadPath)}" download="${escapeHtml(item.slug)}-${escapeHtml(item.entry)}">
-                <span class="icon">${ICONS.download}</span>
-                下载独立包
-              </a>
-            </div>
+            <a class="btn-primary btn-accent btn-lg" style="width:100%;" href="${escapeHtml(item.downloadPath)}" download="${escapeHtml(item.slug)}-${escapeHtml(item.entry)}">
+              <span class="icon">${ICONS.download}</span>
+              下载独立离线包
+            </a>
           </aside>
         </div>
       </div>
@@ -393,10 +532,17 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         ? null
         : manifest.categories.find((c) => c.id === state.category) ?? null;
 
-    const headerTitle = activeCat ? activeCat.name : '全部资源归档';
+    const isHomeOverview =
+      state.category === 'all' && !state.selectedTag && !state.searchQuery.trim();
+    const featuredItem =
+      isHomeOverview && manifest.items.length > 0
+        ? manifest.items.find((i) => i.featured) ?? manifest.items[0]
+        : null;
+
+    const headerTitle = activeCat ? activeCat.name : '个人数字资源仓库';
     const headerDesc = activeCat
       ? activeCat.description
-      : '统一索引所有已上架小游戏、前端工具、技术文档与静态资产，支持预览与独立直链访问。';
+      : '统一收纳独立开发的网页小游戏、前端效率工具、技术资料与静态资产，即开即用并支持独立直链分发。';
     const indexPath = activeCat ? activeCat.mountPath : '/';
 
     let bodyHtml = '';
@@ -407,8 +553,8 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         bodyHtml = `
           <div class="empty-blueprint" style="text-align:center;align-items:center;">
             <h3>没有找到符合筛选条件的资源</h3>
-            <p>尝试清除搜索关键词或标签过滤。</p>
-            <button class="btn-primary" id="btnResetFilters">重置筛选</button>
+            <p>尝试清除搜索关键词或取消标签过滤。</p>
+            <button class="btn-primary btn-accent" id="btnResetFilters">重置筛选条件</button>
           </div>
         `;
       }
@@ -419,7 +565,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
             .map((item) => {
               const cat = manifest.categories.find((c) => c.id === item.category);
               return `
-              <article class="resource-card" data-item-cat="${item.category}" data-item-slug="${item.slug}">
+              <article class="resource-card">
                 <div class="card-cover" data-open-item="${item.category}/${item.slug}">
                   ${
                     item.coverUrl
@@ -448,21 +594,28 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
                 <div class="card-footer">
                   <span class="card-meta-line mono">${escapeHtml(item.updatedAt)} · #${escapeHtml(item.checksum)}</span>
                   <div class="card-actions">
-                    <button class="btn-ghost" data-copy-url="${escapeHtml(item.urlPath)}" title="复制直链">
+                    <button class="btn-ghost btn-icon-only" data-copy-url="${escapeHtml(item.urlPath)}" title="复制直链">
                       <span class="icon">${ICONS.copy}</span>
                     </button>
-                    <a class="btn-ghost" href="${escapeHtml(item.urlPath)}" target="_blank" rel="noopener" title="新窗口独立访问">
+                    <a class="btn-ghost btn-icon-only" href="${escapeHtml(item.urlPath)}" target="_blank" rel="noopener" title="新窗口独立访问">
                       <span class="icon">${ICONS.external}</span>
                     </a>
                     <button class="btn-primary btn-accent" data-open-item="${item.category}/${item.slug}">
                       <span class="icon">${ICONS.play}</span>
-                      ${item.category === 'games' ? '立即游玩' : '打开'}
+                      <span>${item.category === 'games' ? '立即游玩' : '打开'}</span>
                     </button>
                   </div>
                 </div>
               </article>`;
             })
             .join('')}
+
+          <button class="slot-card" id="btnAddSlotCard">
+            <div class="slot-icon-circle"><span class="icon">${ICONS.plus}</span></div>
+            <h3>扩展货架 · 上架新资源</h3>
+            <p>支持新增网页小游戏、单页工具、Markdown 文档或归档压缩包，推送 GitHub 后一键同步上线。</p>
+            <span class="mini-tag mono">resources/${activeCat ? activeCat.id : '&lt;category&gt;'}/&lt;slug&gt;/</span>
+          </button>
         </div>
       `;
     } else {
@@ -501,7 +654,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
                     <td class="mono">${escapeHtml(item.updatedAt)}</td>
                     <td>
                       <div style="display:flex;gap:6px;">
-                        <button class="btn-primary" data-open-item="${item.category}/${item.slug}">打开</button>
+                        <button class="btn-primary btn-accent" data-open-item="${item.category}/${item.slug}">打开</button>
                         <a class="btn-ghost" href="${escapeHtml(item.urlPath)}" target="_blank" rel="noopener">直链</a>
                         <button class="btn-ghost" data-copy-url="${escapeHtml(item.urlPath)}">复制</button>
                       </div>
@@ -516,32 +669,123 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     }
 
     return `
-      <div class="pane-header">
-        <div class="pane-title-group">
-          <div class="index-kicker mono">INDEX: ${escapeHtml(indexPath)} · ${items.length} ITEMS</div>
+      <div class="vault-hero-bar">
+        <div>
+          <div class="index-kicker mono">
+            <span class="icon">${ICONS.sparkles}</span>
+            REPOSITORY INDEX: ${escapeHtml(indexPath)}
+          </div>
           <h1 class="pane-title">${escapeHtml(headerTitle)}</h1>
           <p class="pane-desc">${escapeHtml(headerDesc)}</p>
         </div>
-        <div class="pane-controls">
-          <div class="filter-wrap">
-            <span class="icon">${ICONS.search}</span>
-            <input
-              id="inlineFilterInput"
-              class="inline-filter"
-              type="text"
-              placeholder="过滤当前目录..."
-              value="${escapeHtml(state.searchQuery)}"
-            />
+
+        <div class="kpi-strip">
+          <div class="kpi-chip">
+            <span class="k-lbl">在线条目</span>
+            <span class="k-val mono">${manifest.totalItems} 项</span>
           </div>
-          <select id="sortSelect" class="sort-select" aria-label="排序方式">
-            <option value="featured" ${state.sortMode === 'featured' ? 'selected' : ''}>精选优先</option>
-            <option value="updated" ${state.sortMode === 'updated' ? 'selected' : ''}>最近更新</option>
-            <option value="size" ${state.sortMode === 'size' ? 'selected' : ''}>体积降序</option>
-            <option value="name" ${state.sortMode === 'name' ? 'selected' : ''}>名称 A-Z</option>
-          </select>
+          <div class="kpi-chip">
+            <span class="k-lbl">仓库分区</span>
+            <span class="k-val mono">${manifest.categories.length} 个</span>
+          </div>
+          <div class="kpi-chip">
+            <span class="k-lbl">总存储量</span>
+            <span class="k-val mono">${formatBytes(manifest.totalBytes)}</span>
+          </div>
         </div>
       </div>
-      ${bodyHtml}
+
+      ${featuredItem ? renderSpotlight(featuredItem) : ''}
+      ${isHomeOverview ? renderStorageBays() : ''}
+
+      <section>
+        <div class="section-bar">
+          <div class="section-heading">
+            <h2>${activeCat ? `${escapeHtml(activeCat.name)}清单` : '已入库资源清单'}</h2>
+            <span class="section-tag mono">${items.length} ARTIFACTS</span>
+          </div>
+          <div class="pane-controls">
+            <div class="filter-wrap">
+              <span class="icon">${ICONS.search}</span>
+              <input
+                id="inlineFilterInput"
+                class="inline-filter"
+                type="text"
+                placeholder="过滤名称、标签或路径..."
+                value="${escapeHtml(state.searchQuery)}"
+              />
+            </div>
+            <select id="sortSelect" class="sort-select" aria-label="排序方式">
+              <option value="featured" ${state.sortMode === 'featured' ? 'selected' : ''}>精选优先</option>
+              <option value="updated" ${state.sortMode === 'updated' ? 'selected' : ''}>最近更新</option>
+              <option value="size" ${state.sortMode === 'size' ? 'selected' : ''}>体积降序</option>
+              <option value="name" ${state.sortMode === 'name' ? 'selected' : ''}>名称 A-Z</option>
+            </select>
+          </div>
+        </div>
+        ${bodyHtml}
+      </section>
+    `;
+  }
+
+  function renderPublishGuideModal(): string {
+    const templateJson = `{
+  "id": "my-new-game",
+  "title": "新小游戏标题",
+  "subtitle": "一句话介绍玩法特色",
+  "version": "v1.0.0",
+  "tags": ["HTML5", "街机"],
+  "runtime": "HTML5 / Canvas",
+  "embeddable": true,
+  "aspect": "9:16",
+  "entry": "index.html",
+  "cover": "cover.jpg",
+  "updatedAt": "${new Date().toISOString().slice(0, 10)}"
+}`;
+    const deployCmd = `bash /www/wwwroot/resource/scripts/deploy.sh`;
+    return `
+      <div class="modal-backdrop ${state.guideOpen ? '' : 'hidden'}" id="guideBackdrop">
+        <div class="guide-modal" role="dialog" aria-modal="true" aria-label="新资源上架指南">
+          <div class="guide-head">
+            <h3><span class="icon">${ICONS.terminal}</span>新资源 / 新游戏上架流程</h3>
+            <button class="tool-btn btn-icon-only" id="btnCloseGuide" aria-label="关闭">
+              <span class="icon">${ICONS.close}</span>
+            </button>
+          </div>
+          <div class="guide-body">
+            <div class="guide-steps">
+              <div class="guide-step">
+                <div class="num mono">STEP 01</div>
+                <div class="txt">在仓库 <code class="mono">resources/&lt;分类&gt;/&lt;slug&gt;/</code> 放入文件与 <code class="mono">resource.json</code></div>
+              </div>
+              <div class="guide-step">
+                <div class="num mono">STEP 02</div>
+                <div class="txt">提交并推送到 GitHub <code class="mono">Deep-Octopus/jongee-resources</code></div>
+              </div>
+              <div class="guide-step">
+                <div class="num mono">STEP 03</div>
+                <div class="txt">服务器执行同步脚本，自动重新索引体积、SHA-256 与清单并上线</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="code-head mono">
+                <span>resources/games/&lt;slug&gt;/resource.json 模板</span>
+                <button class="btn-ghost" id="btnCopyTemplate" style="height:26px;padding:0 9px;font-size:11.5px;">复制模板</button>
+              </div>
+              <pre class="code-block mono" id="guideTemplateCode">${escapeHtml(templateJson)}</pre>
+            </div>
+
+            <div>
+              <div class="code-head mono">
+                <span>服务器一键拉取构建命令</span>
+                <button class="btn-ghost" id="btnCopyDeployCmd" style="height:26px;padding:0 9px;font-size:11.5px;">复制命令</button>
+              </div>
+              <pre class="code-block mono" id="guideDeployCode">${escapeHtml(deployCmd)}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -562,6 +806,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
             <button class="brand" id="btnBrandHome">
               <span class="brand-mark"><span class="icon">${ICONS.vault}</span></span>
               <span>JONGEE VAULT</span>
+              <span class="brand-ver mono">v2</span>
             </button>
             <nav class="breadcrumbs mono" aria-label="路径导航">
               <button class="crumb-btn" id="crumbRoot">resource.jongee.top</button>
@@ -589,17 +834,21 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
             <div class="segmented" role="group" aria-label="视图切换">
               <button id="btnViewGrid" class="${state.viewMode === 'grid' ? 'active' : ''}" title="卡片视图 [G]">
                 <span class="icon">${ICONS.grid}</span>
-                <span>卡片</span>
+                <span class="hide-mobile">卡片</span>
               </button>
               <button id="btnViewLedger" class="${state.viewMode === 'ledger' ? 'active' : ''}" title="仓库清单 [L]">
                 <span class="icon">${ICONS.list}</span>
-                <span>清单</span>
+                <span class="hide-mobile">清单</span>
               </button>
             </div>
-            <button class="tool-btn" id="btnToggleTheme" title="切换明暗主题">
-              <span class="icon">${state.theme === 'light' ? ICONS.moon : ICONS.sun}</span>
+            <button class="tool-btn hide-mobile" id="btnOpenGuideTop" title="如何添加新资源">
+              <span class="icon">${ICONS.plus}</span>
+              <span>上架指南</span>
             </button>
-            <a class="tool-btn" href="https://github.com/Deep-Octopus/jongee-resources" target="_blank" rel="noopener" title="GitHub 仓库">
+            <button class="tool-btn btn-icon-only" id="btnToggleTheme" title="切换明暗主题">
+              <span class="icon">${state.theme === 'dark' ? ICONS.sun : ICONS.moon}</span>
+            </button>
+            <a class="tool-btn btn-icon-only" href="https://github.com/Deep-Octopus/jongee-resources" target="_blank" rel="noopener" title="GitHub 仓库">
               <span class="icon">${ICONS.github}</span>
             </a>
           </div>
@@ -639,7 +888,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
 
               ${
                 allTags.length > 0
-                  ? `<div style="margin-top:20px;">
+                  ? `<div style="margin-top:22px;">
                       <div class="side-section-title">标签索引 / Tags</div>
                       <div class="tag-cloud">
                         ${allTags
@@ -653,23 +902,23 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
               }
             </div>
 
-            <div class="telemetry-box mono">
-              <div class="telemetry-row">
+            <div class="telemetry-card">
+              <div class="telemetry-head mono">
                 <span class="status-dot">VAULT ONLINE</span>
-                <span>v${manifest.schemaVersion}</span>
+                <span style="color:var(--ink-muted);">TLS 1.3</span>
               </div>
-              <div class="telemetry-row">
-                <span>已归档资源</span>
-                <span>${manifest.totalItems} 项</span>
+              <div class="storage-bar" title="仓库分类存储占比">
+                <div class="storage-seg" style="width:${manifest.totalItems > 0 ? '100%' : '8%'};"></div>
               </div>
-              <div class="telemetry-row">
-                <span>仓库总占用</span>
-                <span>${formatBytes(manifest.totalBytes)}</span>
+              <div class="telemetry-rows mono">
+                <div class="telemetry-row"><span>已归档条目</span><strong>${manifest.totalItems} 项</strong></div>
+                <div class="telemetry-row"><span>仓库总占用</span><strong>${formatBytes(manifest.totalBytes)}</strong></div>
+                <div class="telemetry-row"><span>最近索引</span><strong>${escapeHtml(manifest.generatedAt.slice(0, 10))}</strong></div>
               </div>
-              <div class="telemetry-row">
-                <span>索引日期</span>
-                <span>${escapeHtml(manifest.generatedAt.slice(0, 10))}</span>
-              </div>
+              <button class="guide-trigger-btn" id="btnOpenGuideSide">
+                <span class="icon">${ICONS.plus}</span>
+                上架新游戏 / 资源
+              </button>
             </div>
           </aside>
 
@@ -679,7 +928,7 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         </div>
       </div>
 
-      <div class="cmd-backdrop ${state.paletteOpen ? '' : 'hidden'}" id="cmdBackdrop">
+      <div class="modal-backdrop ${state.paletteOpen ? '' : 'hidden'}" id="cmdBackdrop">
         <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="快速检索">
           <div class="cmd-input-row">
             <span class="icon">${ICONS.search}</span>
@@ -689,6 +938,8 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
           <div class="cmd-results" id="cmdResults"></div>
         </div>
       </div>
+
+      ${renderPublishGuideModal()}
 
       <div class="toast" id="vaultToast">
         <span class="icon">${ICONS.check}</span>
@@ -709,6 +960,11 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
     document.getElementById('crumbCat')?.addEventListener('click', () => navigateCategory(state.category));
 
     document.getElementById('btnOpenCmd')?.addEventListener('click', openPalette);
+    document.getElementById('btnOpenGuideTop')?.addEventListener('click', openGuide);
+    document.getElementById('btnOpenGuideSide')?.addEventListener('click', openGuide);
+    document.getElementById('btnAddSlotCard')?.addEventListener('click', openGuide);
+    document.getElementById('btnOpenGuideFromEmpty')?.addEventListener('click', openGuide);
+
     document.getElementById('btnViewGrid')?.addEventListener('click', () => {
       state.viewMode = 'grid';
       state.activeItem = null;
@@ -722,13 +978,13 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
       render();
     });
     document.getElementById('btnToggleTheme')?.addEventListener('click', () => {
-      state.theme = state.theme === 'light' ? 'dark' : 'light';
-      localStorage.setItem('vault_theme', state.theme);
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('vault_theme_v2', state.theme);
       document.documentElement.setAttribute('data-theme', state.theme);
       render();
     });
 
-    document.querySelectorAll<HTMLButtonElement>('[data-nav-cat]').forEach((btn) => {
+    document.querySelectorAll<HTMLElement>('[data-nav-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cat = btn.dataset.navCat as 'all' | CategoryId;
         navigateCategory(cat);
@@ -845,6 +1101,21 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
         closePalette();
       }
     });
+
+    // Publish Guide modal events
+    const guideBackdrop = document.getElementById('guideBackdrop');
+    guideBackdrop?.addEventListener('click', (e) => {
+      if (e.target === guideBackdrop) closeGuide();
+    });
+    document.getElementById('btnCloseGuide')?.addEventListener('click', closeGuide);
+    document.getElementById('btnCopyTemplate')?.addEventListener('click', () => {
+      const text = document.getElementById('guideTemplateCode')?.textContent ?? '';
+      void copyText(text, ' resource.json 模板');
+    });
+    document.getElementById('btnCopyDeployCmd')?.addEventListener('click', () => {
+      const text = document.getElementById('guideDeployCode')?.textContent ?? '';
+      void copyText(text, '服务器同步命令');
+    });
   }
 
   window.addEventListener('hashchange', () => {
@@ -862,11 +1133,12 @@ export function mountVaultApp(root: HTMLElement, manifest: VaultManifest): void 
       else openPalette();
       return;
     }
-    if (e.key === 'Escape' && state.paletteOpen) {
-      closePalette();
+    if (e.key === 'Escape') {
+      if (state.paletteOpen) closePalette();
+      if (state.guideOpen) closeGuide();
       return;
     }
-    if (!typing && !state.paletteOpen) {
+    if (!typing && !state.paletteOpen && !state.guideOpen) {
       if (e.key === '/') {
         e.preventDefault();
         openPalette();
